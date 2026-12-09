@@ -220,3 +220,25 @@ def test_claude_sin_saldo_no_tumba_la_cadena(monkeypatch):
     assert "sin saldo" in nota and "Yahoo Finance" in nota          # datos reales aunque Claude falle
     assert r["pdf"].endswith(".pdf")
     assert "sin saldo" in r["entrega_2_analisis"]["lectura"]["aviso"]
+
+
+def test_claude_con_respuesta_vacia_usa_respaldo(monkeypatch):
+    """Si Claude gasta todo en pensar y no escribe texto, la nota no llega vacía."""
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr(config, "MODO_SIMULACION", False)
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "llave-de-prueba")
+    pedidos = []
+
+    class ClienteFalso:
+        class messages:
+            @staticmethod
+            def create(**kwargs):
+                pedidos.append(kwargs)
+                return NS(content=[NS(type="thinking", thinking="")], stop_reason="max_tokens")
+    monkeypatch.setattr(agentes, "_cliente_claude", lambda: ClienteFalso)
+    monkeypatch.setattr(agentes, "datos_yahoo", lambda t: YAHOO_FALSO)
+    monkeypatch.setattr(agentes, "historial_yahoo", lambda t: [])
+    r = pl.pipeline("AAPL", avisar=lambda t: None)
+    nota = r["entrega_3_nota"]
+    assert "sin texto" in nota and "Precio:" in nota and nota.endswith(agentes.DESCARGO)
+    assert all(p["max_tokens"] >= 4000 and p["output_config"] == {"effort": "low"} for p in pedidos)

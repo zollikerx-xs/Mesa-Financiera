@@ -1,7 +1,7 @@
 """Revisa que todo esté listo, sin mostrar el valor de ninguna llave.
 
   python verificar_configuracion.py           → revisa llaves y el token de Telegram
-  python verificar_configuracion.py --mcp     → además prueba el MCP de Alpha Vantage (gasta 1 consulta)
+  python verificar_configuracion.py --yahoo   → además prueba que Yahoo Finance responda (gratis, sin llave)
 """
 import sys
 
@@ -22,18 +22,20 @@ def main():
             errores += 1
             print(f"  Telegram                ❌ {error}")
 
-    if "--mcp" in sys.argv:
+    if "--yahoo" in sys.argv:
         if config.MODO_SIMULACION:
-            print("  MCP Alpha Vantage       ⬜ omitido: faltan ANTHROPIC_API_KEY o ALPHAVANTAGE_API_KEY")
+            print("  Yahoo Finance           ⬜ omitido: estás en modo simulación")
         else:
             from mesa.agentes import agente_recolector
-            ficha, herramientas = agente_recolector("IBM")
-            if ficha["fuente"].startswith("Alpha Vantage"):
-                print(f"  MCP Alpha Vantage       ✅ respondió (herramientas: {', '.join(herramientas) or 'n/d'})")
+            ficha, _ = agente_recolector("AAPL")
+            if ficha["fuente"] == "Yahoo Finance":
+                print(f"  Yahoo Finance           ✅ respondió (AAPL a {ficha['precio']} {ficha['moneda']})")
             else:
                 errores += 1
-                print(f"  MCP Alpha Vantage       ❌ {ficha['fuente']}")
+                print(f"  Yahoo Finance           ❌ {ficha['fuente']}")
 
+    if not config.ANTHROPIC_API_KEY and not config.MODO_SIMULACION:
+        print("\nℹ️  Sin ANTHROPIC_API_KEY: los datos son reales, pero Euler y Vera trabajan sin IA.")
     if config.MODO_SIMULACION:
         print("\nℹ️  Estás en MODO SIMULACIÓN: todo funciona, pero con datos ficticios.")
     sys.exit(1 if errores else 0)

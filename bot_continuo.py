@@ -9,12 +9,13 @@ import requests
 
 from mesa import config
 from mesa.comandos import atender
-from mesa.telegram_io import obtener_mensajes, preparar_polling, verificar_bot
+from mesa.telegram_io import configurar_menu, obtener_mensajes, preparar_polling, verificar_bot
 
 
 def main():
     print("Configuración:", config.resumen())
-    print(f"✅ Bot @{verificar_bot()} escuchando. Escríbele /analiza AAPL. Ctrl + C para detener.")
+    print(f"✅ Bot @{verificar_bot()} escuchando. Escríbele /menu o /analiza AAPL. Ctrl + C para detener.")
+    configurar_menu()
     preparar_polling()
     offset = None
     while True:

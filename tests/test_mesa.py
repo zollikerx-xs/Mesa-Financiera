@@ -139,3 +139,17 @@ def test_los_agentes_se_presentan_con_su_nombre():
     for nombre in ("Batuta", "Iris", "Euler", "Vera"):
         assert nombre in texto
     assert r["entrega_3_nota"].startswith(agentes.FIRMA_VERA)
+
+
+def test_claude_sin_saldo_no_tumba_la_cadena(monkeypatch):
+    """Si la cuenta de Claude se queda sin saldo, la nota llega con aviso en vez de que todo se caiga."""
+    monkeypatch.setattr(config, "MODO_SIMULACION", False)
+
+    def sin_saldo(*args, **kwargs):
+        raise RuntimeError("400 Your credit balance is too low to access the Anthropic API.")
+    monkeypatch.setattr(agentes, "llamar_claude", sin_saldo)
+    r = pl.pipeline("AAPL", avisar=lambda t: None)
+    nota = r["entrega_3_nota"]
+    assert nota.startswith(agentes.FIRMA_VERA) and nota.endswith(agentes.DESCARGO)
+    assert "sin saldo" in nota and "DEMO" in nota
+    assert "sin saldo" in r["entrega_2_analisis"]["lectura"]["aviso"]

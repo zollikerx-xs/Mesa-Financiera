@@ -3,7 +3,7 @@
 Ejemplos:
   python analizar.py AAPL                 → muestra todo en la terminal
   python analizar.py AAPL --simulacion    → sin llaves, con datos ficticios
-  python analizar.py AAPL --telegram      → además envía cada etapa a tu chat de Telegram
+  python analizar.py AAPL --telegram      → además envía cada etapa y el PDF a tu chat de Telegram
 """
 import argparse
 import os
@@ -41,9 +41,14 @@ def main():
     print("\n" + "=" * 60 + "\nNOTA FINAL (Vera · Agente 3)\n" + "=" * 60)
     print(resultado["entrega_3_nota"])
     if args.telegram:
-        from mesa.telegram_io import enviar
+        from mesa.telegram_io import enviar, enviar_documento
         enviar(config.TELEGRAM_CHAT_ID, resultado["entrega_3_nota"])
+        if resultado.get("pdf"):
+            enviar_documento(config.TELEGRAM_CHAT_ID, resultado["pdf"],
+                             f"📄 Reporte de {resultado['ticker']} · Mesa Financiera")
     print(f"\n💾 Evidencia guardada en: {resultado['archivo']}")
+    if resultado.get("pdf"):
+        print(f"📄 Reporte PDF: {resultado['pdf']}")
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ def pipeline(ticker, avisar=print, guardar=True):
     ficha, herramientas = agente_recolector(ticker)
     if config.MODO_CLASE:
         avisar("📦 Entrega 1→2 · Iris → Euler (ficha):\n" + json.dumps(ficha, ensure_ascii=False, indent=1)[:1500]
-               + f"\n🔧 Herramientas MCP usadas: {', '.join(herramientas) or 'ninguna'}")
+               + f"\n🔧 Fuente consultada: {', '.join(herramientas) or 'ninguna (datos demo)'}")
 
     avisar("🧮 Euler · Analista calculando e interpretando…")
     analisis = agente_analista(ficha)
@@ -50,13 +50,24 @@ def pipeline(ticker, avisar=print, guardar=True):
         "modo": modo,
         "fecha_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "entrega_1_ficha": ficha,
-        "herramientas_mcp": herramientas,
+        "herramientas": herramientas,
         "entrega_2_analisis": analisis,
         "entrega_3_nota": nota,
     }
     if guardar:
+        resultado["pdf"] = crear_pdf(resultado, avisar)
         resultado["archivo"] = guardar_evidencia(resultado)
     return resultado
+
+
+def crear_pdf(resultado, avisar=print):
+    """Batuta arma el reporte PDF. Si algo falla, la nota de Telegram sigue llegando igual."""
+    try:
+        from .reporte_pdf import generar_pdf
+        return generar_pdf(resultado, config.CARPETA_SALIDAS)
+    except Exception as error:
+        avisar(f"⚠️ Batuta no pudo crear el PDF ({type(error).__name__}); la nota sí está lista.")
+        return None
 
 
 def guardar_evidencia(resultado):

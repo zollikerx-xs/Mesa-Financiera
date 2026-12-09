@@ -7,7 +7,7 @@ Tú das la orden desde **Telegram**, **Batuta** (el orquestador) dirige y tres e
 
 | Agente | Personalidad | Qué hace |
 |---|---|---|
-| **Iris** · La Recolectora | Curiosa y meticulosa; jamás inventa un dato | Consulta datos reales de Alpha Vantage por MCP |
+| **Iris** · La Recolectora | Curiosa y meticulosa; jamás inventa un dato | Consulta datos reales de Yahoo Finance (gratis, sin llave) |
 | **Euler** · El Analista | Riguroso con los números | Python calcula; Claude interpreta |
 | **Vera** · La Comunicadora | Clara, breve y honesta | Redacta la nota final para Telegram |
 
@@ -17,10 +17,22 @@ Tú en Telegram: /analiza AAPL
         ▼
  Batuta · Orquestador (mesa/pipeline.py)
         │
-        ├─► Iris  · Recolectora ── consulta Alpha Vantage por MCP ──► ficha JSON
+        ├─► Iris  · Recolectora ── consulta Yahoo Finance ────────────► ficha JSON
         ├─► Euler · Analista ───── Python calcula, Claude interpreta ─► análisis JSON
-        └─► Vera  · Comunicadora ─ redacta la nota ───────────────────► mensaje en Telegram
+        ├─► Vera  · Comunicadora ─ redacta la nota ───────────────────► mensaje en Telegram
+        └─► Batuta arma el reporte PDF (paleta de colores fríos) ─────► documento en Telegram
 ```
+
+### Comandos en Telegram
+Toca el botón azul **Menú** junto al cuadro de texto para ver los comandos:
+
+| Comando | Qué hace |
+|---|---|
+| `/analiza TICKER` | Corre la cadena y te manda la nota y el PDF. Ejemplos: `/analiza AAPL`, `/analiza WALMEX.MX` |
+| `/menu` | Muestra botones con acciones populares |
+| `/ayuda` | Explica cómo funciona |
+
+Para acciones de la Bolsa Mexicana agrega `.MX` al ticker (por ejemplo `WALMEX.MX`, `AMXB.MX`).
 
 ## Paso cero: crea tu propia copia
 
@@ -44,7 +56,7 @@ Las instrucciones paso a paso están en [`docs/`](docs/): Guía del estudiante y
 ## Empezar en 1 minuto, sin llaves
 ```bash
 pip install -r requirements.txt pytest
-pytest -q                               # 20 passed
+pytest -q                               # 27 passed
 python analizar.py AAPL --simulacion    # la cadena completa con datos ficticios
 ```
 
@@ -62,8 +74,9 @@ cp .env.example .env                                   # abre .env y pega tus ll
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | @BotFather en Telegram |
 | `TELEGRAM_CHAT_ID` | `python obtener_chat_id.py` |
-| `ANTHROPIC_API_KEY` | Claude Console (la entrega la docente) |
-| `ALPHAVANTAGE_API_KEY` | https://www.alphavantage.co/support/#api-key (gratis, 25 consultas al día) |
+| `ANTHROPIC_API_KEY` | Claude Console (la entrega la docente). Sin saldo, los datos siguen siendo reales y Euler y Vera trabajan sin IA |
+
+Los datos de Yahoo Finance no necesitan llave.
 
 Dónde guardarlas, según la ruta: **Colab** → panel 🔑 · **Actions** → Settings → Secrets and variables → Actions ·
 **Codespaces** → tu perfil → Settings → Codespaces → Codespaces secrets · **Tu computadora** → archivo `.env`.

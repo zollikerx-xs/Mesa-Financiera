@@ -51,6 +51,16 @@ def llamar_claude(system, mensaje, usar_mcp=False, max_tokens=900):
     return texto, herramientas
 
 
+def motivo_falla(error):
+    """Explica en palabras simples por qué no respondió Claude (nunca muestra llaves)."""
+    texto = str(error).lower()
+    if "credit balance" in texto:
+        return "la cuenta de Claude se quedó sin saldo (recarga en console.anthropic.com → Plans & Billing)"
+    if "authentication" in texto or "api key" in texto or "api-key" in texto:
+        return "la llave de Claude (ANTHROPIC_API_KEY) no es válida"
+    return f"Claude no respondió ({type(error).__name__})"
+
+
 def extraer_json(texto):
     """Recupera el objeto JSON de un texto (a veces el modelo agrega palabras alrededor)."""
     inicio, fin = texto.find("{"), texto.rfind("}")
@@ -105,7 +115,7 @@ def agente_recolector(ticker):
         ficha["fuente"] = "Alpha Vantage vía MCP"
         return ficha, herramientas
     except Exception as error:                     # MCP caído, cuota agotada o JSON inválido
-        return ficha_demo(ticker, f"MCP no disponible: {type(error).__name__}"), []
+        return ficha_demo(ticker, f"MCP no disponible: {motivo_falla(error)}"), []
 
 
 # ----------------------------------------------------------------------
@@ -162,11 +172,16 @@ def agente_analista(ficha):
         lectura = lectura_simulada(indicadores)
     else:
         entrada = json.dumps({"ficha": ficha, "indicadores": indicadores}, ensure_ascii=False)
-        texto, _ = llamar_claude(PROMPT_ANALISTA, entrada)
         try:
-            lectura = extraer_json(texto)
-        except ValueError:
-            lectura = {"lectura_precio": texto[:300]}
+            texto, _ = llamar_claude(PROMPT_ANALISTA, entrada)
+        except Exception as error:                 # sin saldo, llave inválida o sin red: no se cae
+            lectura = lectura_simulada(indicadores)
+            lectura["aviso"] = f"Lectura automática sin IA: {motivo_falla(error)}"
+        else:
+            try:
+                lectura = extraer_json(texto)
+            except ValueError:
+                lectura = {"lectura_precio": texto[:300]}
     return {"ficha": ficha, "indicadores": indicadores, "lectura": lectura}
 
 
@@ -182,21 +197,25 @@ Tu personalidad: clara, breve y honesta sobre los límites del análisis.
 Texto plano, sin Markdown."""
 
 
-def nota_simulada(analisis):
+def nota_simulada(analisis, aviso=None):
     f, ind, lec = analisis["ficha"], analisis["indicadores"], analisis["lectura"]
-    return (f"{FIRMA_VERA}\n⚠️ {f['fuente']}\n"
-            f"📊 {f['ticker']} · {f['nombre']}\n"
-            f"Precio: {f['precio']} USD ({ind['cambio_pct']} % en el día)\n"
+    linea_aviso = f"⚠️ {aviso}\n" if aviso else ""
+    return (f"{FIRMA_VERA}\n{linea_aviso}⚠️ {f.get('fuente', 'fuente desconocida')}\n"
+            f"📊 {f['ticker']} · {f.get('nombre') or 'sin nombre'}\n"
+            f"Precio: {f.get('precio')} USD ({ind['cambio_pct']} % en el día)\n"
             f"Riesgo: {ind['semaforo_beta']} (beta {ind['beta']})\n"
-            f"{lec['lectura_precio']}\n"
-            f"{lec['lectura_valuacion']}\n"
-            f"🔎 {lec['pregunta_para_investigar']}\n\n{DESCARGO}")
+            f"{lec.get('lectura_precio', '')}\n"
+            f"{lec.get('lectura_valuacion', '')}\n"
+            f"🔎 {lec.get('pregunta_para_investigar', '')}\n\n{DESCARGO}")
 
 
 def agente_comunicador(analisis):
     if config.MODO_SIMULACION:
         return nota_simulada(analisis)
-    texto, _ = llamar_claude(PROMPT_COMUNICADOR, json.dumps(analisis, ensure_ascii=False), max_tokens=600)
+    try:
+        texto, _ = llamar_claude(PROMPT_COMUNICADOR, json.dumps(analisis, ensure_ascii=False), max_tokens=600)
+    except Exception as error:                     # sin saldo, llave inválida o sin red: no se cae
+        return nota_simulada(analisis, aviso=f"Nota sin IA: {motivo_falla(error)}")
     if DESCARGO not in texto:                      # garantía aunque el modelo lo olvide
         texto += f"\n\n{DESCARGO}"
     return f"{FIRMA_VERA}\n{texto}"

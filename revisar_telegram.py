@@ -7,7 +7,8 @@ import sys
 
 from mesa import config
 from mesa.comandos import atender
-from mesa.telegram_io import confirmar_leidos, obtener_mensajes, preparar_polling, verificar_bot
+from mesa.telegram_io import (configurar_menu, confirmar_leidos, obtener_mensajes, preparar_polling,
+                              verificar_bot)
 
 
 def main():
@@ -21,6 +22,10 @@ def main():
     except RuntimeError as error:
         sys.exit(f"❌ {error}")
 
+    try:
+        configurar_menu()                                     # botón "Menú" con los comandos
+    except Exception as error:
+        print(f"⚠️ No pude registrar el menú de comandos: {error}")
     preparar_polling()
     pendientes = obtener_mensajes()
     if not pendientes:

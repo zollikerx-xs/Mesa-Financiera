@@ -29,14 +29,24 @@ def _cliente_claude():
     return _cliente
 
 
-def llamar_claude(system, mensaje, max_tokens=900):
-    """Envía un mensaje a Claude y devuelve el texto de la respuesta."""
+def llamar_claude(system, mensaje, max_tokens=16000):
+    """Envía un mensaje a Claude y devuelve el texto de la respuesta.
+
+    Los modelos actuales "piensan" antes de responder y ese pensamiento cuenta
+    dentro de max_tokens: con un límite chico se quedan sin espacio y la
+    respuesta llega vacía. Por eso el límite es amplio y el esfuerzo es bajo
+    (tarea sencilla = poco pensamiento = barato y rápido).
+    """
     if not config.ANTHROPIC_API_KEY:
         raise RuntimeError("Falta ANTHROPIC_API_KEY")
     respuesta = _cliente_claude().messages.create(
         model=config.MODELO, max_tokens=max_tokens, system=system,
+        output_config={"effort": "low"},
         messages=[{"role": "user", "content": mensaje}])
-    return "".join(b.text for b in respuesta.content if b.type == "text").strip()
+    texto = "".join(b.text for b in respuesta.content if b.type == "text").strip()
+    if not texto:
+        raise RuntimeError(f"Respuesta vacía de Claude (stop_reason={respuesta.stop_reason})")
+    return texto
 
 
 def motivo_falla(error):
@@ -48,6 +58,8 @@ def motivo_falla(error):
         return "falta la llave de Claude (ANTHROPIC_API_KEY)"
     if "authentication" in texto or "api key" in texto or "api-key" in texto:
         return "la llave de Claude (ANTHROPIC_API_KEY) no es válida"
+    if "respuesta vacía" in texto:
+        return "Claude respondió sin texto"
     return f"Claude no respondió ({type(error).__name__})"
 
 
@@ -235,7 +247,7 @@ def agente_comunicador(analisis):
     if config.MODO_SIMULACION:
         return nota_simulada(analisis)
     try:
-        texto = llamar_claude(PROMPT_COMUNICADOR, json.dumps(analisis, ensure_ascii=False), max_tokens=600)
+        texto = llamar_claude(PROMPT_COMUNICADOR, json.dumps(analisis, ensure_ascii=False))
     except Exception as error:                     # sin saldo, llave inválida o sin red: no se cae
         return nota_simulada(analisis, aviso=f"Nota sin IA: {motivo_falla(error)}")
     if DESCARGO not in texto:                      # garantía aunque el modelo lo olvide

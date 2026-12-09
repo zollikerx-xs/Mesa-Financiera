@@ -1,6 +1,6 @@
 """Los tres agentes de la Mesa Financiera.
 
-  Iris  · La Recolectora  (Agente 1) → consulta Alpha Vantage por MCP y entrega una FICHA (JSON)
+  Iris  · La Recolectora  (Agente 1) → consulta Yahoo Finance y entrega una FICHA (JSON)
   Euler · El Analista     (Agente 2) → recibe la ficha, Python calcula y Claude interpreta → ANÁLISIS (JSON)
   Vera  · La Comunicadora (Agente 3) → recibe el análisis y redacta la NOTA final para Telegram
   (Batuta, el orquestador que los dirige, vive en mesa/pipeline.py)
@@ -8,6 +8,7 @@
 Regla de oro: los números los calcula el código; la IA solo interpreta.
 """
 import json
+from datetime import datetime, timezone
 
 from . import config
 
@@ -28,27 +29,14 @@ def _cliente_claude():
     return _cliente
 
 
-def llamar_claude(system, mensaje, usar_mcp=False, max_tokens=900):
-    """Envía un mensaje a Claude. Devuelve (texto, herramientas_MCP_usadas)."""
-    base = dict(model=config.MODELO, max_tokens=max_tokens, system=system,
-                messages=[{"role": "user", "content": mensaje}])
-    cliente = _cliente_claude()
-    if usar_mcp:
-        respuesta = cliente.beta.messages.create(
-            **base,
-            mcp_servers=[{
-                "type": "url",
-                "url": f"https://mcp.alphavantage.co/mcp?apikey={config.ALPHAVANTAGE_API_KEY}",
-                "name": "alphavantage",
-            }],
-            tools=[{"type": "mcp_toolset", "mcp_server_name": "alphavantage"}],
-            betas=["mcp-client-2025-11-20"],
-        )
-    else:
-        respuesta = cliente.messages.create(**base)
-    texto = "".join(b.text for b in respuesta.content if b.type == "text").strip()
-    herramientas = [b.name for b in respuesta.content if b.type == "mcp_tool_use"]
-    return texto, herramientas
+def llamar_claude(system, mensaje, max_tokens=900):
+    """Envía un mensaje a Claude y devuelve el texto de la respuesta."""
+    if not config.ANTHROPIC_API_KEY:
+        raise RuntimeError("Falta ANTHROPIC_API_KEY")
+    respuesta = _cliente_claude().messages.create(
+        model=config.MODELO, max_tokens=max_tokens, system=system,
+        messages=[{"role": "user", "content": mensaje}])
+    return "".join(b.text for b in respuesta.content if b.type == "text").strip()
 
 
 def motivo_falla(error):
@@ -56,6 +44,8 @@ def motivo_falla(error):
     texto = str(error).lower()
     if "credit balance" in texto:
         return "la cuenta de Claude se quedó sin saldo (recarga en console.anthropic.com → Plans & Billing)"
+    if "falta anthropic_api_key" in texto:
+        return "falta la llave de Claude (ANTHROPIC_API_KEY)"
     if "authentication" in texto or "api key" in texto or "api-key" in texto:
         return "la llave de Claude (ANTHROPIC_API_KEY) no es válida"
     return f"Claude no respondió ({type(error).__name__})"
@@ -77,24 +67,20 @@ def a_numero(valor):
         return None
 
 
+def _redondear(valor, decimales=2):
+    numero = a_numero(valor)
+    return None if numero is None else round(numero, decimales)
+
+
 # ----------------------------------------------------------------------
 # IRIS · La Recolectora (Agente 1)
 # ----------------------------------------------------------------------
-PROMPT_RECOLECTOR = """Eres Iris, la Recolectora (Agente 1) de una mesa financiera educativa.
-Tu personalidad: curiosa y meticulosa; jamás inventas un dato.
-Tarea: obtener datos REALES de la acción indicada con las herramientas de Alpha Vantage.
-Reglas:
-- Haz como máximo 2 consultas: cotización actual y datos generales de la empresa.
-- NUNCA inventes cifras. Si un dato no está disponible, escribe null.
-- Responde SOLO con un JSON con estas claves exactas:
-  ticker, nombre, sector, precio, cambio_pct, fecha_dato, pe_ratio, beta,
-  max_52s, min_52s, cap_mercado_usd"""
-
+# Iris ya no necesita IA: lee Yahoo Finance directamente con la librería yfinance (gratis y sin llave).
 DATOS_DEMO = {
-    "nombre": "Empresa ficticia (simulación)", "sector": "Tecnología",
+    "nombre": "Empresa ficticia (simulación)", "sector": "Tecnología", "moneda": "USD",
     "precio": 150.0, "cambio_pct": 1.2, "fecha_dato": "dato ficticio",
     "pe_ratio": 28.0, "beta": 1.25, "max_52s": 180.0, "min_52s": 120.0,
-    "cap_mercado_usd": None,
+    "cap_mercado": None,
 }
 
 
@@ -104,18 +90,54 @@ def ficha_demo(ticker, motivo):
     return ficha
 
 
+def datos_yahoo(ticker):
+    """Pide a Yahoo Finance la información general de la acción (diccionario crudo de yfinance)."""
+    import yfinance as yf
+    return yf.Ticker(ticker).info or {}
+
+
+def historial_yahoo(ticker, periodo="6mo"):
+    """Precios de cierre de los últimos meses: lista de (fecha 'AAAA-MM-DD', cierre). Vacía si falla."""
+    if config.MODO_SIMULACION:
+        return []
+    try:
+        import yfinance as yf
+        cierres = yf.Ticker(ticker).history(period=periodo)["Close"].dropna()
+        return [(fecha.strftime("%Y-%m-%d"), round(float(valor), 2)) for fecha, valor in cierres.items()]
+    except Exception:
+        return []
+
+
 def agente_recolector(ticker):
     """Devuelve (ficha, herramientas_usadas)."""
     if config.MODO_SIMULACION:
         return ficha_demo(ticker, "modo simulación"), []
     try:
-        texto, herramientas = llamar_claude(PROMPT_RECOLECTOR, f"Acción: {ticker}", usar_mcp=True)
-        ficha = extraer_json(texto)
-        ficha["ticker"] = ticker
-        ficha["fuente"] = "Alpha Vantage vía MCP"
-        return ficha, herramientas
-    except Exception as error:                     # MCP caído, cuota agotada o JSON inválido
-        return ficha_demo(ticker, f"MCP no disponible: {motivo_falla(error)}"), []
+        info = datos_yahoo(ticker)
+        precio = info.get("currentPrice") or info.get("regularMarketPrice")
+        if precio is None:
+            raise ValueError("Yahoo Finance no tiene precio para ese ticker")
+        momento = info.get("regularMarketTime")
+        fecha = (datetime.fromtimestamp(momento, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                 if isinstance(momento, (int, float)) else None)
+        ficha = {
+            "ticker": ticker,
+            "nombre": info.get("longName") or info.get("shortName"),
+            "sector": info.get("sector"),
+            "moneda": info.get("currency"),
+            "precio": _redondear(precio),
+            "cambio_pct": _redondear(info.get("regularMarketChangePercent")),
+            "fecha_dato": fecha,
+            "pe_ratio": _redondear(info.get("trailingPE")),
+            "beta": _redondear(info.get("beta")),
+            "max_52s": _redondear(info.get("fiftyTwoWeekHigh")),
+            "min_52s": _redondear(info.get("fiftyTwoWeekLow")),
+            "cap_mercado": info.get("marketCap"),
+            "fuente": "Yahoo Finance",
+        }
+        return ficha, ["Yahoo Finance (yfinance)"]
+    except Exception as error:                     # sin red, ticker inexistente o Yahoo saturado
+        return ficha_demo(ticker, f"Yahoo Finance no respondió: {type(error).__name__}"), []
 
 
 # ----------------------------------------------------------------------
@@ -173,7 +195,7 @@ def agente_analista(ficha):
     else:
         entrada = json.dumps({"ficha": ficha, "indicadores": indicadores}, ensure_ascii=False)
         try:
-            texto, _ = llamar_claude(PROMPT_ANALISTA, entrada)
+            texto = llamar_claude(PROMPT_ANALISTA, entrada)
         except Exception as error:                 # sin saldo, llave inválida o sin red: no se cae
             lectura = lectura_simulada(indicadores)
             lectura["aviso"] = f"Lectura automática sin IA: {motivo_falla(error)}"
@@ -200,9 +222,9 @@ Texto plano, sin Markdown."""
 def nota_simulada(analisis, aviso=None):
     f, ind, lec = analisis["ficha"], analisis["indicadores"], analisis["lectura"]
     linea_aviso = f"⚠️ {aviso}\n" if aviso else ""
-    return (f"{FIRMA_VERA}\n{linea_aviso}⚠️ {f.get('fuente', 'fuente desconocida')}\n"
+    return (f"{FIRMA_VERA}\n{linea_aviso}ℹ️ Fuente: {f.get('fuente', 'desconocida')}\n"
             f"📊 {f['ticker']} · {f.get('nombre') or 'sin nombre'}\n"
-            f"Precio: {f.get('precio')} USD ({ind['cambio_pct']} % en el día)\n"
+            f"Precio: {f.get('precio')} {f.get('moneda') or 'USD'} ({ind['cambio_pct']} % en el día)\n"
             f"Riesgo: {ind['semaforo_beta']} (beta {ind['beta']})\n"
             f"{lec.get('lectura_precio', '')}\n"
             f"{lec.get('lectura_valuacion', '')}\n"
@@ -213,7 +235,7 @@ def agente_comunicador(analisis):
     if config.MODO_SIMULACION:
         return nota_simulada(analisis)
     try:
-        texto, _ = llamar_claude(PROMPT_COMUNICADOR, json.dumps(analisis, ensure_ascii=False), max_tokens=600)
+        texto = llamar_claude(PROMPT_COMUNICADOR, json.dumps(analisis, ensure_ascii=False), max_tokens=600)
     except Exception as error:                     # sin saldo, llave inválida o sin red: no se cae
         return nota_simulada(analisis, aviso=f"Nota sin IA: {motivo_falla(error)}")
     if DESCARGO not in texto:                      # garantía aunque el modelo lo olvide
